@@ -1,60 +1,60 @@
 (function () {
-  if (window.ovReviewsInstalled) return;
-  window.ovReviewsInstalled = true;
-  const attached = new WeakSet();
-  function install() {
-    document.querySelectorAll('#reviews .ov-slider').forEach(box => {
-      if (box.closest('x-dc') || attached.has(box)) return;
-      const track = box.querySelector('#ov-track');
-      const cards = Array.from(box.querySelectorAll('figure'));
-      const counter = box.querySelector('.ov-nav span');
-      const more = box.querySelector('figure button');
-      if (!track || !counter || !more || cards.length < 2) return;
-      attached.add(box);
-      const pad = n => String(n).padStart(2,'0');
-      function step() { return cards[1].offsetLeft - cards[0].offsetLeft; }
-      function index() {
-        return Math.max(0, Math.min(cards.length-1, Math.round(track.scrollLeft / (step() || 1))));
-      }
-      function sync() {
-        if (!track.clientWidth) return;
-        const i = index();
-        const value = pad(i+1) + ' / ' + pad(cards.length);
-        if (counter.textContent !== value) counter.textContent = value;
-        cards.forEach((card,j) => {card.inert = i !== j;});
-        track.style.height = Math.ceil(cards[i].getBoundingClientRect().height) + 'px';
-      }
-      function move(delta) {
-        const i = index(), j = (i + delta + cards.length) % cards.length;
-        const smooth = Math.abs(i-j) === 1 && !matchMedia('(prefers-reduced-motion: reduce)').matches;
-        track.scrollTo({left:cards[j].offsetLeft-cards[0].offsetLeft,behavior:smooth?'smooth':'auto'});
-        sync();
-      }
-      box.addEventListener('click', e => {
-        const button = e.target.closest('button');
-        if (!button) return;
-        if (button === more) {
-          const open = box.toggleAttribute('data-expanded');
-          more.setAttribute('aria-expanded',String(open));
-          more.textContent = open ? 'Свернуть' : 'Читать полностью';
-          sync();
-          if (!open && box.getBoundingClientRect().top < 0) box.scrollIntoView({block:'start'});
-        } else if (button.closest('.ov-nav')) move(button.previousElementSibling.tagName === 'SPAN' ? -1 : 1);
+  if (window.ovReviewsV5) return;
+  window.ovReviewsV5 = true;
+  const states = new WeakMap();
+  function setup(box) {
+    const track = box.querySelector('#ov-track');
+    if (!track || box.closest('x-dc')) return;
+    if (states.has(track)) return states.get(track);
+    const cards = Array.from(track.querySelectorAll('figure'));
+    const counter = box.querySelector('.ov-nav span');
+    if (!counter || cards.length < 2) return;
+    let active = 0, touch;
+    function show(delta) {
+      active = (active + delta + cards.length) % cards.length;
+      cards.forEach((card, i) => {
+        if (i === active) card.style.removeProperty('display');
+        else card.style.setProperty('display','none','important');
       });
-      box.addEventListener('keydown', e => {
-        if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
-          e.preventDefault();
-          move(e.key === 'ArrowLeft' ? -1 : 1);
-        }
-      });
-      track.addEventListener('scroll',sync,{passive:true});
-      if (window.ResizeObserver) {
-        const observer = new ResizeObserver(sync);
-        cards.forEach(card => observer.observe(card));
-      } else window.addEventListener('resize',sync);
-      sync();
-    });
+      counter.textContent = String(active+1).padStart(2,'0')+' / '+String(cards.length).padStart(2,'0');
+      if (delta && cards[active].animate && !window.matchMedia('(prefers-reduced-motion: reduce)').matches)
+        cards[active].animate([{opacity:0.35,transform:'translateX('+delta*22+'px)'},{opacity:1,transform:'translateX(0)'}],{duration:260,easing:'ease-out'});
+    }
+    states.set(track,show);
+    track.style.cssText='display:block;overflow:hidden;height:auto;touch-action:pan-y pinch-zoom;scroll-snap-type:none';
+    track.addEventListener('touchstart', e => { touch=e.touches.length===1?e.touches[0]:null; },{passive:true});
+    track.addEventListener('touchcancel', () => {touch=null;});
+    track.addEventListener('touchend', e => {
+      if (!touch) return;
+      const end=e.changedTouches[0], dx=end.clientX-touch.clientX, dy=end.clientY-touch.clientY;
+      touch=null;
+      if (Math.abs(dx)>40 && Math.abs(dx)>Math.abs(dy)*1.4) show(dx<0?1:-1);
+    },{passive:true});
+    show(0);
+    return show;
   }
-  new MutationObserver(install).observe(document.documentElement,{subtree:true,childList:true});
-  install();
+  document.addEventListener('click', e => {
+    const b=e.target.closest('#reviews .ov-slider button');
+    if (!b) return;
+    const box=b.closest('.ov-slider'), show=setup(box);
+    if (!show) return;
+    if (b.closest('.ov-nav')) {
+      e.preventDefault();
+      show(b===box.querySelector('.ov-nav button')?-1:1);
+    } else if (b.closest('figure')) {
+      const open=box.toggleAttribute('data-expanded');
+      b.setAttribute('aria-expanded',String(open));
+      b.textContent=open?'Свернуть':'Читать полностью';
+      if (!open && box.getBoundingClientRect().top<0) box.scrollIntoView({block:'start'});
+    }
+  },true);
+  document.addEventListener('keydown', e => {
+    const box=e.target.closest('#reviews .ov-slider');
+    if (!box || !['ArrowLeft','ArrowRight'].includes(e.key)) return;
+    e.preventDefault();
+    setup(box)(e.key==='ArrowRight'?1:-1);
+  },true);
+  function init(){ document.querySelectorAll('#reviews .ov-slider').forEach(setup); }
+  new MutationObserver(init).observe(document.documentElement,{childList:true,subtree:true});
+  init();
 })();
